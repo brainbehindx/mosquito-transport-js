@@ -1,7 +1,7 @@
 import { niceHash, shuffleArray, sortArrayByObjectKey } from "../../helpers/peripherals";
 import { awaitStore, updateCacheStore } from "../../helpers/utils";
 import { CacheStore, Scoped } from "../../helpers/variables";
-import { assignExtractionFind, validateCollectionName } from "./validator";
+import { assignExtractionFind, validateCollectionName, validateFilter } from "./validator";
 import { DatabaseRecordsListener } from "../../helpers/listeners";
 import { niceGuard, Validator } from "guard-object";
 import { TIMESTAMP } from "./types";
@@ -12,7 +12,7 @@ import { FS_PATH, getSystem, useFS } from "../../helpers/fs_manager";
 import { grab, poke, unpoke } from "poke-object";
 import { basicClone } from "../../helpers/basic_clone";
 import { serialize } from "entity-serializer";
-import { compileFilter, isEqualId, testDocument, validateFilter } from "./query";
+import { compileFilter, isEqualId, testDocument } from "./query";
 import { updateDocument } from "./updater";
 
 const { LIMITER_DATA, LIMITER_RESULT, DB_COUNT_QUERY } = FS_PATH;

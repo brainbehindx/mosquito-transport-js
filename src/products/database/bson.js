@@ -15,7 +15,9 @@ function randomBytes(size) {
 }
 
 const PROCESS_UNIQUE = randomBytes(5);
-let counter = randomBytes(3).readUIntBE(0, 3);
+let counter =
+    randomBytes(3)
+        .reduce((n, b) => (n << 8) | b, 0);
 
 export function currentObjectId() {
     const timestamp = Buffer.allocUnsafe(4);

@@ -533,9 +533,15 @@ const encloseSocketArguments = (args) => {
 }
 
 const discloseSocketArguments = (args = []) => {
-    return args.map((obj, i) => Object.entries(obj).map(v => i ? [v[0], new DoNotEncrypt(v[1])] : v)).flat()
-        .sort((a, b) => (a[0] * 1) - (b[0] * 1)).map((v, i) => {
-            if (v[0] * 1 !== i) throw 'corrupted socket arguments';
+    return args
+        .map((obj, i) =>
+            Object.entries(obj)
+                .map(v =>
+                    i ? [v[0] * 1, new DoNotEncrypt(v[1])] : [v[0] * 1, v[1]]
+                )
+        ).flat()
+        .sort((a, b) => a[0] - b[0]).map((v, i) => {
+            if (v[0] !== i) throw 'corrupted socket arguments';
             return v[1];
         });
 }
