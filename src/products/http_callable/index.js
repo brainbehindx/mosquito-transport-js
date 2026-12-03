@@ -10,16 +10,38 @@ import { serialize } from "entity-serializer";
 import { getFetchResources, insertFetchResources } from "./accessor";
 import { basicClone } from "../../helpers/basic_clone";
 
+class ZerobaseResponse extends Response {
+    constructor(body, init) {
+        super(body, init);
+        body = null;
+    }
+
+    async text() {
+        const contentType = this.headers.get('content-type') || '';
+        const charset = contentType.match(/charset\s*=\s*["']?([^;"'\s]+)/i)?.[1] || 'utf-8';
+
+        if (Buffer.isEncoding(charset))
+            return Buffer.from(await this.arrayBuffer()).toString(charset);
+
+        return this.text();
+    }
+
+    async json() {
+        return JSON.parse(await this.text());
+    }
+}
+
 const buildFetchData = (data, extras) => {
     const { ok, type, status, statusText, redirected, url, headers, size, buffer } = data;
 
-    const response = new Response(Buffer.from(buffer), {
-        headers: new Headers(headers),
-        status,
-        statusText,
-        url,
-        size
-    });
+    const response =
+        new ZerobaseResponse(buffer, {
+            headers: new Headers(headers),
+            status,
+            statusText,
+            url,
+            size
+        });
 
     Object.entries({ ok, type, url, redirected, size, ...extras })
         .forEach(([k, v]) => {
@@ -97,7 +119,7 @@ export const mfetch = async (input = '', init, config) => {
                     resolve(buildFetchData(a, extras));
                 } else reject(basicClone(b));
             } else resolve([a, b, extras]);
-            
+
             if (hasFinalize || !isInitial) return;
             hasFinalize = true;
 
@@ -173,9 +195,10 @@ export const mfetch = async (input = '', init, config) => {
                 throw `expected response status to be 200 but got ${status}`;
             if (!isLink && simple) throw { simpleError: JSON.parse(simple) };
 
-            const buffer = uglified ?
-                Buffer.from(await deserializeE2E(await f.arrayBuffer(), serverE2E_PublicKey, privateKey)) :
-                Buffer.from(await f.arrayBuffer());
+            const buffer =
+                uglified
+                    ? await deserializeE2E(await f.arrayBuffer(), serverE2E_PublicKey, privateKey)
+                    : await f.arrayBuffer();
 
             const resObj = {
                 buffer,
