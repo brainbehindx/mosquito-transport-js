@@ -3,7 +3,7 @@ import EngineApi from "../../helpers/engine_api";
 import { DatabaseRecordsListener } from "../../helpers/listeners";
 import { deserializeE2E, fnv64Hash, serializeE2E, isScreenFocused, listenScreenVisible } from "../../helpers/peripherals";
 import { awaitReachableServer, awaitStore, buildFetchInterface, buildFetchResult, getReachableServer, updateCacheStore } from "../../helpers/utils";
-import { CacheStore, Scoped } from "../../helpers/variables";
+import { CacheStore, getJWTToken, Scoped } from "../../helpers/variables";
 import { addPendingWrites, generateRecordID, getCountQuery, getRecord, insertCountQuery, insertRecord, listenQueryEntry, removePendingWrite, validateWriteValue } from "./accessor";
 import { validateCollectionName, validateFilter, validateFindConfig, validateFindObject, validateListenFindConfig } from "./validator";
 import { awaitRefreshToken, ensureActiveToken, listenTokenReady } from "../auth/accessor";
@@ -12,6 +12,7 @@ import { guardObject, Validator } from "guard-object";
 import { simplifyCaughtError } from "simplify-error";
 import { currentObjectId } from "./bson";
 import { basicClone } from "../../helpers/basic_clone";
+import { ensureNotDestroyed, pushDestroyableTask } from "../../helpers/destruction";
 
 export class MTCollection {
     constructor(config) {
@@ -146,6 +147,7 @@ const listenDocument = (callback, onError, builder, config) => {
     const processId = `${++Scoped.AnyProcessIte}`;
     let accessId;
 
+    ensureNotDestroyed(projectUrl);
     validateListenFindConfig(config);
     validateFilter(findOne || find);
     validateCollectionName(path);
@@ -209,7 +211,7 @@ const listenDocument = (callback, onError, builder, config) => {
         if (!disableAuth) await awaitRefreshToken(projectUrl);
         if (hasCancelled || processID !== lastInitRef) return;
 
-        const mtoken = disableAuth ? undefined : Scoped.AuthJWTToken[projectUrl];
+        const mtoken = disableAuth ? undefined : getJWTToken(projectUrl);
         const authObj = {
             commands: stripUndefined({
                 config: stripRequestConfig(config),
@@ -329,7 +331,12 @@ const listenDocument = (callback, onError, builder, config) => {
         clearSocket();
     }
 
-    return canceller;
+    const autoDestroy = pushDestroyableTask(projectUrl, canceller);
+
+    return () => {
+        autoDestroy();
+        canceller();
+    };
 };
 
 const initOnDisconnectionTask = ({ builder, connectData, disconnectData }) => {
@@ -338,6 +345,8 @@ const initOnDisconnectionTask = ({ builder, connectData, disconnectData }) => {
     builder = basicClone(builder);
     const { projectUrl, wsPrefix, baseUrl, serverE2E_PublicKey, dbUrl, dbName, extraHeaders, uglify } = builder;
     const disableAuth = false;
+
+    ensureNotDestroyed(projectUrl);
 
     [connectData, disconnectData].forEach((e) => {
         if (e) {
@@ -378,7 +387,7 @@ const initOnDisconnectionTask = ({ builder, connectData, disconnectData }) => {
     const init = async () => {
         const processID = ++lastInitRef;
 
-        const mtoken = disableAuth ? undefined : Scoped.AuthJWTToken[projectUrl];
+        const mtoken = disableAuth ? undefined : getJWTToken(projectUrl);
         const makeObj = (d) => ({
             ...d?.config,
             value: cleanBatchWrite(d.value)
@@ -493,7 +502,12 @@ const initOnDisconnectionTask = ({ builder, connectData, disconnectData }) => {
         }
     };
 
-    return canceller;
+    const autoDestroy = pushDestroyableTask(projectUrl, canceller);
+
+    return () => {
+        autoDestroy();
+        canceller();
+    };
 };
 
 const countCollection = async (builder, config) => {
@@ -511,6 +525,7 @@ const countCollection = async (builder, config) => {
         }).validate(config);
     validateFilter(find);
     validateCollectionName(path);
+    ensureNotDestroyed(projectUrl);
 
     let retries = 0;
 
@@ -532,7 +547,7 @@ const countCollection = async (builder, config) => {
                     ...dbName ? { dbName } : undefined,
                     ...dbUrl ? { dbUrl } : undefined
                 },
-                ...disableAuth ? {} : { authToken: Scoped.AuthJWTToken[projectUrl] },
+                ...disableAuth ? {} : { authToken: getJWTToken(projectUrl) },
                 serverE2E_PublicKey,
                 uglify,
                 extraHeaders
@@ -556,12 +571,13 @@ const countCollection = async (builder, config) => {
             } else if (retries > maxRetries) {
                 finalize(undefined, { error: 'retry_limit_exceeded', message: `retry exceed limit(${maxRetries})` });
             } else {
-                awaitReachableServer(projectUrl, true).then(() => {
-                    readValue().then(
-                        e => { finalize(e); },
-                        e => { finalize(undefined, e); }
-                    );
-                });
+                awaitReachableServer(projectUrl, true)
+                    .then(() => {
+                        readValue().then(
+                            e => { finalize(e); },
+                            e => { finalize(undefined, e); }
+                        );
+                    }).catch(e => finalize(undefined, e));
             }
         }
     });
@@ -581,9 +597,10 @@ const stripRequestConfig = (config) => {
     return requestConfig.length ? Object.fromEntries(requestConfig) : undefined;
 };
 
-const stripUndefined = o => Object.fromEntries(
-    Object.entries(o).filter(v => v[1] !== undefined)
-);
+const stripUndefined = o =>
+    Object.fromEntries(
+        Object.entries(o).filter(v => v[1] !== undefined)
+    );
 
 const hydrateForeignDoc = ({ data, doc_holder }) => {
     const isList = Array.isArray(data);
@@ -621,6 +638,7 @@ const findObject = async (builder, initConfig) => {
         ![RETRIEVAL.NO_CACHE_NO_AWAIT, RETRIEVAL.NO_CACHE_AWAIT].includes(retrieval);
 
     await awaitStore();
+    ensureNotDestroyed(projectUrl);
 
     let intruder = {};
     let retries = 0, hasFinalize;
@@ -693,7 +711,7 @@ const findObject = async (builder, initConfig) => {
                     ...dbName ? { dbName } : undefined,
                     ...dbUrl ? { dbUrl } : undefined
                 },
-                authToken: disableAuth ? undefined : Scoped.AuthJWTToken[projectUrl],
+                authToken: disableAuth ? undefined : getJWTToken(projectUrl),
                 serverE2E_PublicKey,
                 uglify,
                 extraHeaders
@@ -737,20 +755,27 @@ const findObject = async (builder, initConfig) => {
             } else if (retries > maxRetries) {
                 finalize(undefined, { error: 'retry_limit_exceeded', message: `retry exceed limit(${maxRetries})` });
             } else {
-                awaitReachableServer(projectUrl, true).then(async () => {
-                    if (intruder) {
-                        intruder.resolve = undefined;
-                        intruder.reject = undefined;
+                awaitReachableServer(projectUrl, true)
+                    .catch(e => ({ _err: [e] }))
+                    .then(async (e) => {
+                        if (intruder) {
+                            intruder.resolve = undefined;
+                            intruder.reject = undefined;
 
-                        if (Scoped.dispatchingWritesPromise[projectUrl]) {
-                            await Scoped.dispatchingWritesPromise[projectUrl];
+                            if (e?._err) {
+                                finalize(undefined, e?._err[0]);
+                                return;
+                            }
+
+                            if (Scoped.dispatchingWritesPromise[projectUrl]) {
+                                await Scoped.dispatchingWritesPromise[projectUrl];
+                            }
+
+                            readValue().then(
+                                e => finalize(...e)
+                            );
                         }
-
-                        readValue().then(
-                            e => finalize(...e)
-                        );
-                    }
-                });
+                    });
 
                 const cleanseIntruder = () => {
                     intruder = undefined;
@@ -814,6 +839,8 @@ const commitData = async (builder, value, type, config) => {
         ![DELIVERY.NO_CACHE_AWAIT, DELIVERY.NO_CACHE_NO_AWAIT].includes(delivery);
 
     await awaitStore();
+    ensureNotDestroyed(projectUrl);
+
     if (shouldCache) {
         await addPendingWrites(builder, writeId, { value, type, config: stripUndefined({ disableAuth, stepping }) });
         Scoped.OutgoingWrites[writeId] = true;
@@ -864,7 +891,7 @@ const commitData = async (builder, value, type, config) => {
                     ...dbUrl ? { dbUrl } : undefined
                 },
                 serverE2E_PublicKey,
-                authToken: disableAuth ? undefined : Scoped.AuthJWTToken[projectUrl],
+                authToken: disableAuth ? undefined : getJWTToken(projectUrl),
                 uglify,
                 extraHeaders
             });
@@ -889,12 +916,16 @@ const commitData = async (builder, value, type, config) => {
                 );
             } else {
                 if (delivery === DELIVERY.NO_CACHE_AWAIT) {
-                    awaitReachableServer(projectUrl, true).then(() => {
-                        sendValue().then(
-                            e => { finalize(e.a, undefined, e.c); },
-                            e => { finalize(undefined, e.b, e.c); }
-                        );
-                    });
+                    awaitReachableServer(projectUrl, true)
+                        .then(() => {
+                            sendValue().then(
+                                e => { finalize(e.a, undefined, e.c); },
+                                e => { finalize(undefined, e.b, e.c); }
+                            );
+                        })
+                        .catch(e => {
+                            finalize(undefined, e);
+                        });
                 } else if (shouldCache) {
                     finalize({ status: 'queued' });
                 } else finalize(undefined, simplifyCaughtError(e).simpleError);
@@ -908,10 +939,17 @@ const commitData = async (builder, value, type, config) => {
 export const trySendPendingWrite = async (projectUrl) => {
     if (Scoped.dispatchingWritesPromise[projectUrl]) return;
 
+    try {
+        ensureNotDestroyed(projectUrl);
+    } catch (_) {
+        return;
+    }
+
     let resolveCallback;
-    Scoped.dispatchingWritesPromise[projectUrl] = new Promise(async resolve => {
-        resolveCallback = resolve;
-    });
+    Scoped.dispatchingWritesPromise[projectUrl] =
+        new Promise(async resolve => {
+            resolveCallback = resolve;
+        });
 
     const sortedWrite = Object.entries(CacheStore.PendingWrites[projectUrl] || {})
         .filter(([k]) => !Scoped.OutgoingWrites[k])

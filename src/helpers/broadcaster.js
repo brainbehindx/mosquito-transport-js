@@ -5,7 +5,7 @@ import { awaitStore } from "./utils";
 import { CacheStore, Scoped } from "./variables";
 
 const InstanceID = `${Math.random()}`;
-const broadcaster = new BroadcastChannel('MOSQUITO_BROADCASTER');
+const broadcaster = new BroadcastChannel('ZEROBASE_BROADCASTER');
 
 broadcaster.onmessage = async (e) => {
     const { kind, context, data } = JSON.parse(e.data);
@@ -15,7 +15,6 @@ broadcaster.onmessage = async (e) => {
     if (kind === 'auth') {
         const { projectUrl, authData } = data;
         CacheStore.AuthStore[projectUrl] = authData;
-        Scoped.AuthJWTToken[projectUrl] = authData?.token;
         TokenRefreshListener.dispatchPersist(projectUrl);
         triggerAuthToken(projectUrl);
         initTokenRefresher(Scoped.InitializedProject[projectUrl]);

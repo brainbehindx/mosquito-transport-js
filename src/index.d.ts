@@ -178,6 +178,10 @@ interface CustomSocketOption extends OveridenProjectUrl {
 export class MosquitoTransport {
     constructor(config: MTConfig);
     static initializeCache(option?: ReleaseCacheOption): void;
+    /**
+     * destroy and release all resources relating to a specific projectUrl instances
+     */
+    static destroy(projectUrl: string): boolean;
     get isOnline(): boolean | undefined;
     get user(): AuthData | undefined;
     areYouOnline(): Promise<boolean>;
@@ -552,6 +556,8 @@ interface UploadOptions extends OveridenProjectUrl {
      * monitor upload progress stats
      */
     onProgress?: (stats: UploadProgressStats) => void;
+
+    disableAuth?: boolean;
 }
 
 interface DownloadOptions {
@@ -564,6 +570,8 @@ interface DownloadOptions {
      * monitor download progress stats
      */
     onProgress?: (stats: DownloadProgressStats) => void;
+
+    disableAuth?: boolean;
 }
 
 export interface MTStorage {

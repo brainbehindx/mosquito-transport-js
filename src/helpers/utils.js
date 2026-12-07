@@ -1,13 +1,14 @@
 import { ServerReachableListener, StoreReadyListener } from "./listeners";
 import { CACHE_STORAGE_PATH } from "./values";
 import { CacheStore, Scoped } from "./variables";
-import { parseToken, isScreenFocused, serializeE2E } from "./peripherals";
+import { isScreenFocused, serializeE2E } from "./peripherals";
 import { deserialize } from "entity-serializer";
 import { purgeRedundantRecords } from "./purger";
 import { getCoreDB, resolveIDBRequest } from "./fs_manager";
 import { Buffer } from "buffer";
 import { basicClone } from "./basic_clone";
 import engine_api from "./engine_api";
+import { pushDestroyableTask } from "./destruction";
 
 const CacheKeys = Object.keys(CacheStore);
 
@@ -133,30 +134,11 @@ export const releaseCacheStore = async (builder) => {
     Object.entries(data).forEach(([k, v]) => {
         CacheStore[k] = v;
     });
-    Object.entries(CacheStore.AuthStore).forEach(([key, value]) => {
-        updateAuthData(key, value?.token);
-    });
     Scoped.IsStoreReady = true;
     StoreReadyListener.dispatchPersist('_', true);
     setTimeout(() => {
         if (tobePurged.length) updateCacheStore(tobePurged);
     }, 0);
-};
-
-export const updateAuthData = (projectUrl, token) => {
-    if (token) {
-        Scoped.AuthJWTToken[projectUrl] = token;
-        try {
-            Scoped.AuthData[projectUrl] = parseToken(token);
-        } catch (_) {
-            Scoped.AuthData[projectUrl] = undefined;
-        }
-    } else {
-        if (Scoped.AuthJWTToken[projectUrl])
-            delete Scoped.AuthJWTToken[projectUrl];
-        if (Scoped.AuthData[projectUrl])
-            delete Scoped.AuthData[projectUrl];
-    }
 };
 
 export const awaitStore = () => new Promise(resolve => {
@@ -215,29 +197,46 @@ export const listenReachableServer = (callback, projectUrl) => {
 };
 
 export const awaitReachableServer = (projectUrl, pauseForRetry) =>
-    new Promise(resolve => {
+    new Promise((resolve, reject) => {
+        const thisResolve = () => {
+            autoDestroy();
+            resolve();
+        }
+
+        let timer, listener;
+
+        const autoDestroy =
+            pushDestroyableTask(projectUrl, () => {
+                reject('instance was unexpectedly destroyed');
+                if (timer !== undefined) clearTimeout(timer);
+                listener?.();
+                listener = null;
+            });
+
         const check = async () => {
             if (!isScreenFocused()) {
                 if (await checkAreYouOk(projectUrl)) {
-                    resolve();
+                    thisResolve();
                     return;
                 }
             }
+            if (listener === null) return;
 
             if (Scoped.IS_CONNECTED[projectUrl]) {
-                resolve();
+                thisResolve();
                 return;
             }
 
-            const l = listenReachableServer(t => {
-                if (!t) return;
-                resolve();
-                l();
-            }, projectUrl);
+            listener =
+                listenReachableServer(t => {
+                    if (!t) return;
+                    thisResolve();
+                    listener();
+                }, projectUrl);
         }
 
         if (pauseForRetry) {
-            setTimeout(check, Number.isInteger(pauseForRetry) ? pauseForRetry : 500);
+            timer = setTimeout(check, Number.isInteger(pauseForRetry) ? pauseForRetry : 500);
         } else check();
     });
 

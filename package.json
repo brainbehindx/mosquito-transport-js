@@ -31,7 +31,7 @@
     "@turf/turf": "^7.4.0",
     "buffer": "^6.0.3",
     "entity-serializer": "^1.0.4",
-    "guard-object": "^1.1.4",
+    "guard-object": "^2.0.0",
     "limit-task": "1.0.0",
     "mingo": "^7.2.7",
     "poke-object": "^1.0.1",

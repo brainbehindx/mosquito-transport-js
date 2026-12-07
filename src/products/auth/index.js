@@ -1,11 +1,12 @@
 import { io } from "socket.io-client";
 import EngineApi from "../../helpers/engine_api";
-import { awaitReachableServer, awaitStore, buildFetchInterface, buildFetchResult, updateAuthData, updateCacheStore } from "../../helpers/utils";
-import { CacheStore, Scoped } from "../../helpers/variables";
+import { awaitReachableServer, awaitStore, buildFetchInterface, buildFetchResult, updateCacheStore } from "../../helpers/utils";
+import { CacheStore, getJWTToken, Scoped } from "../../helpers/variables";
 import { awaitRefreshToken, getEmulatedLinks, initTokenRefresher, injectEmulatedAuth, injectFreshToken, listenToken, triggerAuthToken } from "./accessor";
 import { deserializeE2E, parseToken, serializeE2E } from "../../helpers/peripherals";
 import { simplifyCaughtError, simplifyError } from "simplify-error";
 import { basicClone } from "../../helpers/basic_clone";
+import { ensureNotDestroyed, pushDestroyableTask } from "../../helpers/destruction";
 
 const Platform = { OS: 'web' };
 
@@ -48,7 +49,7 @@ export default class MTAuth {
 
         let socket,
             hasCancelled,
-            lastToken = Scoped.AuthJWTToken[projectUrl] || null,
+            lastToken = getJWTToken(projectUrl) || null,
             lastInitRef = 0;
 
         const init = async () => {
@@ -57,13 +58,17 @@ export default class MTAuth {
 
             if (processID !== lastInitRef || hasCancelled) return;
 
-            if (!Scoped.AuthJWTToken[projectUrl]) {
+            const mtoken = getJWTToken(projectUrl);
+
+            if (!mtoken) {
                 onError?.(simplifyError('user_login_required', 'You must be signed-in to use this method').simpleError);
                 return;
             }
 
-            const mtoken = Scoped.AuthJWTToken[projectUrl],
-                [reqBuilder, [privateKey]] = uglify ? await serializeE2E({ mtoken }, undefined, serverE2E_PublicKey) : [null, []];
+            const [reqBuilder, [privateKey]] =
+                uglify
+                    ? await serializeE2E({ mtoken }, undefined, serverE2E_PublicKey)
+                    : [null, []];
 
             if (processID !== lastInitRef || hasCancelled) return;
             socket = io(`${wsPrefix}://${baseUrl}`, {
@@ -94,15 +99,31 @@ export default class MTAuth {
             lastToken = t;
         }, projectUrl);
 
-        return () => {
+        const canceller = () => {
             if (hasCancelled) return;
             hasCancelled = true;
             socket?.close?.();
             tokenListener?.();
         }
+
+        const autoDestroy = pushDestroyableTask(this.builder.projectUrl, canceller);
+
+        return () => {
+            autoDestroy();
+            canceller();
+        };
     }
 
-    listenAuthToken = (callback) => listenToken(callback, this.builder.projectUrl);
+    listenAuthToken = (callback) => {
+        const listener = listenToken(callback, this.builder.projectUrl);
+
+        const autoDestroy = pushDestroyableTask(this.builder.projectUrl, listener);
+
+        return () => {
+            autoDestroy();
+            listener();
+        };
+    }
 
     getRefreshToken = async () => {
         await awaitStore();
@@ -128,7 +149,7 @@ export default class MTAuth {
         let acrData;
         const forceChangedNode = [['entityOf'], ['passwordVerified'], ['disabled'], ['authVerified'], ['sub'], ['email']];
 
-        return listenToken((t, initToken) => {
+        const listener = listenToken((t, initToken) => {
             const { refreshToken } = CacheStore.AuthStore[this.builder.projectUrl] || {};
             const parseData = t && parseToken(t);
 
@@ -152,6 +173,13 @@ export default class MTAuth {
             });
             hasTrig = true;
         }, this.builder.projectUrl);
+
+        const autoDestroy = pushDestroyableTask(this.builder.projectUrl, listener);
+
+        return () => {
+            autoDestroy();
+            listener();
+        };
     }
 
     getAuth = () =>
@@ -178,6 +206,8 @@ const doCustomSignin = (builder, email, password) => new Promise(async (resolve,
     const { projectUrl, serverE2E_PublicKey, uglify, extraHeaders } = builder;
 
     try {
+        ensureNotDestroyed(projectUrl);
+
         await awaitStore();
         const thisAuthStore = basicClone(CacheStore.AuthStore[projectUrl]);
 
@@ -210,6 +240,8 @@ const doCustomSignup = (builder, email, password, name, metadata) => new Promise
     const { projectUrl, serverE2E_PublicKey, uglify, extraHeaders } = builder;
 
     try {
+        ensureNotDestroyed(projectUrl);
+
         await awaitStore();
         const thisAuthStore = basicClone(CacheStore.AuthStore[projectUrl]);
 
@@ -243,7 +275,6 @@ const doCustomSignup = (builder, email, password, name, metadata) => new Promise
 });
 
 const purgeCache = (url, isMain) => {
-    updateAuthData(url);
     [
         isMain ? 'EmulatedAuth' : undefined,
         'AuthStore',
@@ -298,7 +329,7 @@ export const purgePendingToken = async (nodeId) => {
 
     if (!token) return;
     try {
-        await awaitReachableServer(projectUrl);
+        await awaitReachableServer(projectUrl).catch(() => null);
 
         const [reqBuilder] = await buildFetchInterface({
             body: { token, r_token },
@@ -323,6 +354,8 @@ const doProviderSignin = (builder, token, metadata, endpointer) => new Promise(a
     const { projectUrl, serverE2E_PublicKey, uglify, extraHeaders } = builder;
 
     try {
+        ensureNotDestroyed(projectUrl);
+
         await awaitStore();
         const thisAuthStore = basicClone(CacheStore.AuthStore[projectUrl]);
 

@@ -7,8 +7,7 @@ export const Scoped = {
     IS_SCREEN_FOCUSED: undefined,
     InitializedProject: {},
     ReleaseCacheData: undefined,
-    AuthJWTToken: {},
-    AuthData: {},
+    PrevParsedAuth: {},
     IsStoreReady: false,
     TokenRefreshTimer: {},
     TokenRefreshProcess: {},
@@ -59,3 +58,6 @@ export const CacheStore = {
 export const PACKAGES = {
     tweetnacl: undefined
 };
+
+export const getJWTToken = (projectUrl) =>
+    CacheStore.AuthStore[projectUrl]?.token;

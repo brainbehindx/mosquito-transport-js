@@ -1,10 +1,11 @@
 import EngineApi from "../../helpers/engine_api";
 import { deserializeE2E } from "../../helpers/peripherals";
-import { Scoped } from "../../helpers/variables";
+import { getJWTToken } from "../../helpers/variables";
 import { awaitReachableServer, buildFetchInterface, buildFetchResult } from "../../helpers/utils";
 import { awaitRefreshToken } from "../auth/accessor";
+import { simplifyCaughtError } from "simplify-error";
+import { ensureNotDestroyed } from "../../helpers/destruction"
 import { Buffer } from "buffer";
-import { simplifyError } from "simplify-error";
 
 export class MTStorage {
     constructor(config) {
@@ -12,22 +13,27 @@ export class MTStorage {
     }
 
     uploadFile = (file, destination, options) => {
-        const { createHash, awaitServer, onProgress } = options || {};
+        const { createHash, awaitServer, onProgress, disableAuth } = options || {};
         let hasFinished = false;
+        let hasCancelled = false;
         let thisComplete;
 
-        const promise = new Promise((resolve, reject) => {
-            thisComplete = (err, url) => {
-                if (hasFinished) return;
-                hasFinished = true;
-                if (url) {
-                    resolve(url);
-                } else reject(err);
-            }
-        });
+        const promise =
+            new Promise((resolve, reject) => {
+                thisComplete = (err, url) => {
+                    if (hasFinished) return;
+                    hasFinished = true;
+                    if (url) {
+                        resolve(url);
+                    } else reject(err);
+                }
+            });
 
         promise.abort = () => {
-            if (hasFinished) return;
+            if (hasCancelled) return;
+            hasCancelled = true;
+            if (!xhr?.OPENED)
+                thisComplete(new Error('operation was aborted'));
             xhr.abort();
         }
 
@@ -37,7 +43,7 @@ export class MTStorage {
             buffer = file;
         } else if ((file instanceof File) || (file instanceof Blob)) {
             fileStream = file;
-        } else if (typeof file === 'string' && file.trim()) {
+        } else if (typeof file === 'string') {
             buffer = Buffer.from(file.replace(/^data:\w+\/\w+;base64,/, ''), 'base64');
         } else {
             thisComplete?.({
@@ -61,8 +67,19 @@ export class MTStorage {
         (async () => {
             const thisProjectUrl = options?.projectUrl || projectUrl;
 
-            if (awaitServer) await awaitReachableServer(projectUrl);
-            await awaitRefreshToken(projectUrl);
+            if (awaitServer)
+                await awaitReachableServer(projectUrl)
+                    .catch(e => {
+                        thisComplete(e);
+                    });
+            await awaitRefreshToken(projectUrl)
+                .catch(e => {
+                    thisComplete(e);
+                });
+
+            if (hasCancelled || hasFinished) return;
+
+            const mtoken = !disableAuth && getJWTToken(projectUrl);
 
             xhr.open('POST', EngineApi._uploadFile(thisProjectUrl, uglify), true);
             xhr.upload.addEventListener('progress', e => {
@@ -93,8 +110,7 @@ export class MTStorage {
             });
 
             xhr.setRequestHeader('Content-Type', 'buffer/upload');
-            if (Scoped.AuthJWTToken[projectUrl])
-                xhr.setRequestHeader('MToken', Scoped.AuthJWTToken[projectUrl]);
+            if (mtoken) xhr.setRequestHeader('MToken', mtoken);
             if (createHash) xhr.setRequestHeader('hash-upload', 'yes');
             xhr.setRequestHeader('Mosquito-Destination', destination);
             xhr.withCredentials = false;
@@ -113,10 +129,12 @@ const { _deleteFile, _deleteFolder } = EngineApi;
 const deleteContent = async (builder, path, options, isFolder) => {
     const { projectUrl, uglify, extraHeaders, serverE2E_PublicKey } = builder;
 
+    ensureNotDestroyed(projectUrl);
+
     try {
         const [reqBuilder, [privateKey]] = await buildFetchInterface({
             method: 'DELETE',
-            authToken: Scoped.AuthJWTToken[projectUrl],
+            authToken: getJWTToken(projectUrl),
             body: { path },
             extraHeaders,
             serverE2E_PublicKey,
@@ -130,24 +148,22 @@ const deleteContent = async (builder, path, options, isFolder) => {
 
         if (result.status !== 'success') throw 'operation not successful';
     } catch (e) {
-        if (e?.simpleError) throw e.simpleError;
-        throw simplifyError('unexpected_error', `${e}`).simpleError;
+        throw simplifyCaughtError(e).simpleError;
     }
 };
 
 const validateDestination = (t = '') => {
-    if (typeof t !== 'string' || !t.trim()) throw 'path must be a non-empty string';
-    if (t.startsWith(' ') || t.endsWith(' ')) throw 'path must be trimmed';
-    if (t.startsWith('./') || t.startsWith('../')) throw 'path must be absolute';
-    if (t.endsWith('/')) throw 'path must not end with "/"';
-    if ('?'.split('').some(v => t.includes(v)))
-        throw `path must not contain ?`;
+    if (typeof t !== 'string' || !t.trim()) throw new Error('path must be a non-empty string');
+    if (t.startsWith(' ') || t.endsWith(' ')) throw new Error('path must be trimmed');
+    if (t.startsWith('./') || t.startsWith('../')) throw new Error('path must be absolute');
+    if (t.endsWith('/')) throw new Error('path must not end with "/"');
+    if ('?'.split('').some(v => t.includes(v))) throw new Error(`path must not contain ?`);
 
     t = t.trim();
     let l = '';
 
     t.split('').forEach(e => {
-        if (e === '/' && l === '/') throw 'invalid destination path, "/" cannot be duplicated side by side';
+        if (e === '/' && l === '/') throw new Error('invalid destination path, "/" cannot be duplicated side by side');
         l = e;
     });
 };
