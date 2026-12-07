@@ -6,8 +6,7 @@ export const Scoped = {
     AreYouOkPromise: {},
     InitializedProject: {},
     ReleaseCacheData: undefined,
-    AuthJWTToken: {},
-    AuthData: {},
+    PrevParsedAuth: {},
     IsStoreReady: false,
     TokenRefreshTimer: {},
     TokenRefreshProcess: {},
@@ -60,3 +59,6 @@ export const CacheStore = {
 export const PACKAGES = {
     tweetnacl: undefined
 };
+
+export const getJWTToken = (projectUrl) =>
+    CacheStore.AuthStore[projectUrl]?.token;

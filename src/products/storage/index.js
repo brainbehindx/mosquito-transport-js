@@ -1,12 +1,13 @@
 import EngineApi from "../../helpers/engine_api";
 import { deserializeE2E, prefixStoragePath } from "../../helpers/peripherals";
-import { Scoped } from "../../helpers/variables";
+import { getJWTToken, Scoped } from "../../helpers/variables";
 import { NativeEventEmitter } from 'react-native';
 import NativeMosquitoTransport from '../../NativeMosquitoTransport';
 import { awaitReachableServer, buildFetchInterface, buildFetchResult } from "../../helpers/utils";
 import { awaitRefreshToken } from "../auth/accessor";
-import { simplifyError } from "simplify-error";
+import { simplifyCaughtError } from "simplify-error";
 import { Validator } from "guard-object";
+import { ensureNotDestroyed } from "../../helpers/destruction";
 
 const emitter = new NativeEventEmitter(NativeMosquitoTransport);
 
@@ -16,7 +17,7 @@ export class MTStorage {
     }
 
     downloadFile = (link = '', destination, options) => {
-        const { awaitServer, onProgress } = options || {};
+        const { awaitServer, onProgress, disableAuth } = options || {};
         let hasFinished, isPaused, hasCancelled;
 
         const { projectUrl, extraHeaders } = this.builder;
@@ -55,10 +56,14 @@ export class MTStorage {
 
         const processID = `${++Scoped.AnyProcessIte}`;
         const init = async () => {
-            if (awaitServer) await awaitReachableServer(projectUrl);
-            await awaitRefreshToken(projectUrl);
+            if (awaitServer)
+                await awaitReachableServer(projectUrl)
+                    .catch(e => {
+                        onComplete(e);
+                    });
+            if (!disableAuth) await awaitRefreshToken(projectUrl);
 
-            if (hasCancelled) return;
+            if (hasCancelled || hasFinished) return;
 
             const progressListener = emitter.addListener('mt-download-progress', ({ processID: ref, receivedBtyes, expectedBytes }) => {
                 if (processID !== ref || hasFinished || hasCancelled) return;
@@ -93,9 +98,11 @@ export class MTStorage {
                 progressListener.remove();
             });
 
+            const authToken = !disableAuth && getJWTToken(projectUrl);
+
             NativeMosquitoTransport.downloadFile({
                 url: link,
-                authToken: Scoped.AuthJWTToken[projectUrl],
+                ...authToken ? { authToken } : {},
                 ...destination ? {
                     destination: destination.substring('file://'.length),
                     destinationDir: `${destination.substring('file://'.length)}`.split('/').slice(0, -1).join('/')
@@ -111,7 +118,7 @@ export class MTStorage {
     }
 
     uploadFile = (file = '', destination = '', options) => {
-        const { createHash, awaitServer, onProgress } = options || {};
+        const { createHash, awaitServer, onProgress, disableAuth } = options || {};
         let hasFinished, hasCancelled;
         let thisComplete;
 
@@ -155,10 +162,14 @@ export class MTStorage {
         const thisProjectUrl = options?.projectUrl || projectUrl;
 
         const init = async () => {
-            if (awaitServer) await awaitReachableServer(projectUrl);
-            await awaitRefreshToken(projectUrl);
+            if (awaitServer)
+                await awaitReachableServer(projectUrl)
+                    .catch(e => {
+                        thisComplete(e);
+                    });
+            if (!disableAuth) await awaitRefreshToken(projectUrl);
 
-            if (hasCancelled) return;
+            if (hasCancelled || hasFinished) return;
             const progressListener = emitter.addListener('mt-uploading-progress', ({ processID: ref, sentBytes, totalBytes }) => {
                 if (processID !== ref || hasFinished || hasCancelled) return;
                 onProgress?.({ sentBytes, totalBytes });
@@ -175,7 +186,7 @@ export class MTStorage {
                 resultListener.remove();
                 progressListener.remove();
             });
-            const authToken = Scoped.AuthJWTToken[projectUrl];
+            const authToken = !disableAuth && getJWTToken(projectUrl);
 
             NativeMosquitoTransport.uploadFile({
                 url: EngineApi._uploadFile(thisProjectUrl, uglify),
@@ -201,10 +212,12 @@ const { _deleteFile, _deleteFolder } = EngineApi;
 const deleteContent = async (builder, path, options, isFolder) => {
     const { projectUrl, uglify, extraHeaders, serverE2E_PublicKey } = builder;
 
+    ensureNotDestroyed(projectUrl);
+
     try {
         const [reqBuilder, [privateKey]] = await buildFetchInterface({
             method: 'DELETE',
-            authToken: Scoped.AuthJWTToken[projectUrl],
+            authToken: getJWTToken(projectUrl),
             body: { path },
             extraHeaders,
             serverE2E_PublicKey,
@@ -218,24 +231,22 @@ const deleteContent = async (builder, path, options, isFolder) => {
 
         if (result.status !== 'success') throw 'operation not successful';
     } catch (e) {
-        if (e?.simpleError) throw e.simpleError;
-        throw simplifyError('unexpected_error', `${e}`).simpleError;
+        throw simplifyCaughtError(e).simpleError;
     }
 }
 
 const validateDestination = (t = '') => {
-    if (typeof t !== 'string' || !t.trim()) throw 'path must be a non-empty string';
-    if (t.startsWith(' ') || t.endsWith(' ')) throw 'path must be trimmed';
-    if (t.startsWith('./') || t.startsWith('../')) throw 'path must be absolute';
-    if (t.endsWith('/')) throw 'path must not end with "/"';
-    if ('?'.split('').some(v => t.includes(v)))
-        throw `path must not contain ?`;
+    if (typeof t !== 'string' || !t.trim()) throw new Error('path must be a non-empty string');
+    if (t.startsWith(' ') || t.endsWith(' ')) throw new Error('path must be trimmed');
+    if (t.startsWith('./') || t.startsWith('../')) throw new Error('path must be absolute');
+    if (t.endsWith('/')) throw new Error('path must not end with "/"');
+    if ('?'.split('').some(v => t.includes(v))) throw new Error(`path must not contain ?`);
 
     t = t.trim();
     let l = '';
 
     t.split('').forEach(e => {
-        if (e === '/' && l === '/') throw 'invalid destination path, "/" cannot be duplicated side by side';
+        if (e === '/' && l === '/') throw new Error('invalid destination path, "/" cannot be duplicated side by side');
         l = e;
     });
 };

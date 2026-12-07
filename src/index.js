@@ -1,6 +1,6 @@
 import { deserializeE2E, parseToken, serializeE2E } from "./helpers/peripherals";
 import { awaitReachableServer, awaitStore, checkAreYouOk, listenReachableServer, releaseCacheStore } from "./helpers/utils";
-import { CacheStore, PACKAGES, Scoped } from "./helpers/variables";
+import { CacheStore, getJWTToken, PACKAGES, Scoped } from "./helpers/variables";
 import { MTCollection, batchWrite, onCollectionConnect, trySendPendingWrite } from "./products/database/index.js";
 import { MTStorage } from "./products/storage";
 import { ServerReachableListener } from "./helpers/listeners";
@@ -15,6 +15,7 @@ import { Buffer } from 'buffer';
 import MTAuth, { purgePendingToken } from './products/auth';
 import { basicClone } from './helpers/basic_clone';
 import { AppState } from "react-native";
+import { destroyInstance, ensureNotDestroyed, initDestruction, pushDestroyableTask } from "./helpers/destruction.js";
 
 const {
     _listenCollection,
@@ -41,7 +42,9 @@ class RNMT {
             ...config,
             dbName: config.dbName || '',
             dbUrl: config.dbUrl || '',
-            serverE2E_PublicKey: config.serverE2E_PublicKey && new Uint8Array(Buffer.from(config.serverE2E_PublicKey, 'base64')),
+            serverE2E_PublicKey:
+                config.serverE2E_PublicKey &&
+                new Uint8Array(Buffer.from(config.serverE2E_PublicKey, 'base64')),
             maxRetries: config.maxRetries || 3,
             uglify: config.enableE2E_Encryption
         };
@@ -52,23 +55,24 @@ class RNMT {
         this.config.wsPrefix = this.config.secureUrl ? 'wss' : 'ws';
 
         if (!Scoped.ReleaseCacheData)
-            throw `initializeCache must be called before creating any ${this.constructor.name} instance`;
+            throw new Error(`initializeCache must be called before creating any ${this.constructor.name} instance`);
 
         if (!Scoped.InitializedProject[projectUrl]) {
             Scoped.InitializedProject[projectUrl] = basicClone(this.config);
             triggerAuthToken(projectUrl);
             initTokenRefresher({ config: this.config, forceRefresh: true });
 
-            let isConnected, recentToken;
+            let isConnected, recentToken, cleanedUp;
 
-            const socket = io(`${this.config.wsPrefix}://${this.config.baseUrl}`, {
-                transports: ['websocket', 'polling', 'flashsocket'],
-                extraHeaders,
-                auth: {
-                    _m_internal: true,
-                    _from_base: true
-                }
-            });
+            const socket =
+                io(`${this.config.wsPrefix}://${this.config.baseUrl}`, {
+                    transports: ['websocket', 'polling', 'flashsocket'],
+                    extraHeaders,
+                    auth: {
+                        _m_internal: true,
+                        _from_base: true
+                    }
+                });
 
             let connectionIte = 0;
             const setConnected = c => {
@@ -78,6 +82,7 @@ class RNMT {
             }
 
             const onConnect = () => {
+                if (cleanedUp) return;
                 ++connectionIte;
                 setConnected(true);
                 if (recentToken) updateMountedToken();
@@ -87,6 +92,7 @@ class RNMT {
             };
 
             const manualCheckConnection = (refresh) => {
+                if (cleanedUp) return;
                 const ref = ++connectionIte;
 
                 checkAreYouOk(projectUrl, refresh).then(ok => {
@@ -111,23 +117,47 @@ class RNMT {
                 manualCheckConnection(true);
             });
 
-            AppState.addEventListener('change', s => {
-                if (s === 'active') manualCheckConnection();
-            });
+            const foregroundListener =
+                AppState.addEventListener('change', s => {
+                    if (s === 'active') manualCheckConnection();
+                });
 
             const updateMountedToken = () => {
                 socket.emit('_update_mounted_user', recentToken || null);
             };
 
-            listenToken(token => {
-                recentToken = token;
-                if (isConnected) updateMountedToken();
-            }, projectUrl);
+            const tokenListener =
+                listenToken(token => {
+                    recentToken = token;
+                    if (isConnected) updateMountedToken();
+                }, projectUrl);
+
+            initDestruction(projectUrl, () => {
+                cleanedUp = true;
+
+                tokenListener();
+                foregroundListener.remove();
+                socket.disconnect();
+
+                if (projectUrl in Scoped.TokenRefreshTimer)
+                    clearInterval(Scoped.TokenRefreshTimer[projectUrl]);
+
+                delete Scoped.InitializedProject[projectUrl];
+
+                if (projectUrl in Scoped.IS_CONNECTED)
+                    delete Scoped.IS_CONNECTED[projectUrl];
+
+                if (projectUrl in Scoped.InitiatedForcedToken)
+                    delete Scoped.InitiatedForcedToken[projectUrl];
+
+                if (projectUrl in Scoped.PrevParsedAuth)
+                    delete Scoped.PrevParsedAuth[projectUrl];
+            });
         }
     }
 
     static initializeCache(prop) {
-        if (Scoped.ReleaseCacheData) throw `calling ${this.name}() multiple times is prohibited`;
+        if (Scoped.ReleaseCacheData) throw new Error(`calling ${this.name}() multiple times is prohibited`);
         validateReleaseCacheProp({ ...prop });
         Scoped.ReleaseCacheData = { ...prop };
         releaseCacheStore({ ...prop });
@@ -139,12 +169,25 @@ class RNMT {
         });
     }
 
+    static destroy(projectUrl) {
+        return destroyInstance(projectUrl);
+    }
+
     get isOnline() {
         return Scoped.IS_CONNECTED[this.config.projectUrl];
     }
 
     get user() {
-        return Scoped.AuthData[this.config.projectUrl];
+        const { projectUrl } = this.config;
+        const token = CacheStore.AuthStore[projectUrl]?.token;
+
+        if (token) {
+            if (Scoped.PrevParsedAuth[projectUrl]?.[0] !== token) {
+                Scoped.PrevParsedAuth[projectUrl] = [token, parseToken(token)];
+            }
+
+            return Scoped.PrevParsedAuth[projectUrl][1];
+        }
     }
 
     areYouOnline() {
@@ -152,16 +195,17 @@ class RNMT {
     }
 
     getDatabase = (dbName, dbUrl) => {
-        if (dbName) ConfigValidator.dbName(dbName);
-        if (dbUrl) ConfigValidator.dbUrl(dbUrl);
+        ConfigValidator.dbName(dbName);
+        ConfigValidator.dbUrl(dbUrl);
 
         return {
-            collection: (path) => new MTCollection({
-                ...this.config,
-                path,
-                dbName,
-                dbUrl
-            })
+            collection: (path) =>
+                new MTCollection({
+                    ...this.config,
+                    path,
+                    dbName,
+                    dbUrl
+                })
         };
     }
 
@@ -178,6 +222,8 @@ class RNMT {
     getSocket = (configOpts) => {
         const { disableAuth, authHandshake, projectUrl: overidenUrl } = configOpts || {};
         const { projectUrl, uglify, serverE2E_PublicKey, wsPrefix, extraHeaders } = this.config;
+
+        ensureNotDestroyed(projectUrl);
 
         const restrictedRoute = [
             _listenCollection,
@@ -251,10 +297,10 @@ class RNMT {
                 const [route, ...emittion] = emittionx;
 
                 if (typeof route !== 'string')
-                    throw `expected ${promise ? 'emitWithAck' : 'emit'} first argument to be a string type`;
+                    throw new Error(`expected ${promise ? 'emitWithAck' : 'emit'} first argument to be a string type`);
 
                 if (restrictedRoute.includes(route))
-                    throw `${route} is a restricted socket path, avoid using any of ${restrictedRoute}`;
+                    throw new Error(`${route} is a restricted socket path, avoid using any of ${restrictedRoute}`);
 
                 let hasResolved, stime = Date.now();
 
@@ -320,7 +366,7 @@ class RNMT {
             if (hasCancelled) return;
             const instance_id = ++initIte;
 
-            const mtoken = disableAuth ? undefined : Scoped.AuthJWTToken[projectUrl];
+            const mtoken = disableAuth ? undefined : getJWTToken(projectUrl);
             const [reqBuilder, [privateKey]] = uglify ? await serializeE2E({ a_extras: authHandshake }, mtoken, serverE2E_PublicKey) : [null, []];
 
             const getWsPrefix = url => url.startsWith('https') ? 'wss' : 'ws';
@@ -422,7 +468,7 @@ class RNMT {
         const resultant = {
             timeout: (timeout) => {
                 if (timeout !== undefined && !Validator.POSITIVE_INTEGER(timeout))
-                    throw `expected a positive integer for timeout but got ${timeout}`;
+                    throw new Error(`expected a positive integer for timeout but got ${timeout}`);
 
                 return {
                     emitWithAck: function () {
@@ -443,7 +489,7 @@ class RNMT {
             },
             on: async (route, callback) => {
                 if (restrictedRoute.includes(route))
-                    throw `${route} is a restricted socket path, avoid using any of ${restrictedRoute}`;
+                    throw new Error(`${route} is a restricted socket path, avoid using any of ${restrictedRoute}`);
                 const ref = ++socketListenerIte,
                     listener = listenerCallback(route, callback);
 
@@ -457,7 +503,7 @@ class RNMT {
             },
             once: async (route, callback) => {
                 if (restrictedRoute.includes(route))
-                    throw `${route} is a restricted socket path, avoid using any of ${restrictedRoute}`;
+                    throw new Error(`${route} is a restricted socket path, avoid using any of ${restrictedRoute}`);
                 const ref = ++socketListenerIte,
                     listener = listenerCallback(route, callback);
 
@@ -469,7 +515,7 @@ class RNMT {
                     socketListenerList = socketListenerList.filter(([id]) => id !== ref);
                 }
             },
-            destroy: () => {
+            destroy: (a) => {
                 if (hasCancelled) return;
                 hasCancelled = true;
                 tokenListener?.();
@@ -480,8 +526,15 @@ class RNMT {
                     socketReadyCallback[1]('socket already disconnected');
                     socketReadyCallback = undefined;
                 }
+                if (a !== destroyRef) autoDestroy();
             }
         };
+
+        const destroyRef = {};
+        const autoDestroy =
+            pushDestroyableTask(projectUrl, () => {
+                resultant.destroy(destroyRef);
+            });
 
         Object.defineProperty(resultant, 'disconnected', {
             get() {
@@ -532,73 +585,75 @@ const validateReleaseCacheProp = (prop) => {
             Object.entries(v).forEach(([k, v]) => {
                 if (k === 'input' || k === 'output') {
                     if (typeof v !== 'function')
-                        throw `Invalid value supplied to "io.${k}", expected a function but got "${v}"`;
-                } else throw `Unexpected property named "io.${k}"`;
+                        throw new Error(`Invalid value supplied to "io.${k}", expected a function but got "${v}"`);
+                } else throw new Error(`Unexpected property named "io.${k}"`);
             });
-            if (!v?.input || !v?.output) throw '"input" and "output" are required when "io" is provided';
+            if (!v?.input || !v?.output) throw new Error('"input" and "output" are required when "io" is provided');
         } else if (k === 'promoteCache') {
-            if (typeof v !== 'boolean') throw 'promoteCache should be a boolean';
+            if (typeof v !== 'boolean') throw new Error('promoteCache should be a boolean');
         } else if (['maxLocalDatabaseSize', 'maxLocalFetchHttpSize'].includes(k)) {
             if (!Validator.POSITIVE_INTEGER(v) || v <= 0)
-                throw `Invalid value supplied to ${k}, value must be a positive integer greater than zero`;
-        } else throw `Unexpected property named ${k}`;
+                throw new Error(`Invalid value supplied to ${k}, value must be a positive integer greater than zero`);
+        } else throw new Error(`Unexpected property named ${k}`);
     });
 }
 
 const ConfigValidator = {
     dbName: (v) => {
         if (v !== undefined && (typeof v !== 'string' || !v.trim()))
-            throw `Invalid value supplied to dbName, value must be a non-empty string`;
+            throw new Error(`Invalid value supplied to dbName, value must be a non-empty string`);
     },
     dbUrl: (v) => {
         if (v !== undefined && (typeof v !== 'string' || !v.trim()))
-            throw `Invalid value supplied to dbUrl, value must be a non-empty string`;
+            throw new Error(`Invalid value supplied to dbUrl, value must be a non-empty string`);
     },
     projectUrl: (v) => {
         if (typeof v !== 'string' || (!Validator.HTTPS(v) && !Validator.HTTP(v)))
-            throw `Expected "projectUrl" to be valid https or http link but got "${v}"`;
-        if (v.endsWith('/')) throw '"projectUrl" must not end with a trailing slash "/"';
+            throw new Error(`Expected "projectUrl" to be valid https or http link but got "${v}"`);
+        if (v.endsWith('/')) throw new Error('"projectUrl" must not end with a trailing slash "/"');
     },
     disableCache: (v) => {
         if (typeof v !== 'boolean' && v !== undefined)
-            throw `Invalid value supplied to disableCache, value must be a boolean`;
+            throw new Error(`Invalid value supplied to disableCache, value must be a boolean`);
     },
     maxRetries: (v) => {
         if (v <= 0 || !Validator.POSITIVE_INTEGER(v))
-            throw `Invalid value supplied to maxRetries, value must be positive integer greater than zero`;
+            throw new Error(`Invalid value supplied to maxRetries, value must be positive integer greater than zero`);
     },
     enableE2E_Encryption: (v) => {
         if (typeof v !== 'boolean' && v !== undefined)
-            throw `Invalid value supplied to enableE2E_Encryption, value must be a boolean`;
+            throw new Error(`Invalid value supplied to enableE2E_Encryption, value must be a boolean`);
     },
     serverE2E_PublicKey: (v) => {
         if (v !== undefined && (typeof v !== 'string' || !v.trim()))
-            throw `Invalid value supplied to serverETE_PublicKey, value must be a non-empty string`;
+            throw new Error(`Invalid value supplied to serverETE_PublicKey, value must be a non-empty string`);
     },
     extraHeaders: v => {
-        if (!Validator.OBJECT(v)) throw '"extraHeaders" must be an object';
+        if (!Validator.OBJECT(v)) throw new Error('"extraHeaders" must be an object');
         const reservedHeaders = ['mtoken', 'mosquito-token', 'init-content-type', 'content-type', 'uglified', 'entity-encoded'];
 
         Object.entries(v).forEach(([k, v]) => {
-            if (typeof v !== 'string') throw `expected a string at extraHeaders.${k} but got "${v}"`;
+            if (typeof v !== 'string')
+                throw new Error(`expected a string at extraHeaders.${k} but got "${v}"`);
             if (reservedHeaders.includes(v.toLowerCase()))
-                throw `extraHeaders must not include any reserved props which are: ${reservedHeaders}`;
+                throw new Error(`extraHeaders must not include any reserved props which are: ${reservedHeaders}`);
         });
     }
 };
 
 const validateMTConfig = (config, that) => {
     if (!Validator.OBJECT(config))
-        throw `${that.constructor.name} config is not an object`;
+        throw new Error(`${that.constructor.name} config is not an object`);
 
     for (const [k, v] of Object.entries(config)) {
-        if (!ConfigValidator[k]) throw `Unexpected property named ${k}`;
+        if (!ConfigValidator[k]) throw new Error(`Unexpected property named ${k}`);
         ConfigValidator[k](v);
     }
 
     if (config.enableE2E_Encryption && !config.serverE2E_PublicKey)
-        throw '"serverE2E_PublicKey" is missing, enabling end-to-end encryption requires a public encryption key from the server';
-    if (!config.projectUrl) throw `projectUrl is a required property in ${that.constructor.name}() constructor`;
+        throw new Error('"serverE2E_PublicKey" is missing, enabling end-to-end encryption requires a public encryption key from the server');
+    if (!config.projectUrl)
+        throw new Error(`projectUrl is a required property in ${that.constructor.name}() constructor`);
 }
 
 export const initializeTweetNACL = (pkg) => {

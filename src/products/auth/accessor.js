@@ -2,12 +2,13 @@ import { doSignOut, revokeAuthIntance } from "./index.js";
 import EngineApi from "../../helpers/engine_api";
 import { AuthTokenListener, TokenRefreshListener } from "../../helpers/listeners";
 import { deserializeE2E, parseToken } from "../../helpers/peripherals";
-import { awaitReachableServer, awaitStore, buildFetchInterface, buildFetchResult, getReachableServer, updateAuthData, updateCacheStore } from "../../helpers/utils";
-import { CacheStore, Scoped } from "../../helpers/variables";
+import { awaitReachableServer, awaitStore, buildFetchInterface, buildFetchResult, getReachableServer, updateCacheStore } from "../../helpers/utils";
+import { CacheStore, getJWTToken, Scoped } from "../../helpers/variables";
 import { simplifyError } from "simplify-error";
 import { Validator } from "guard-object";
 import { basicClone } from "../../helpers/basic_clone";
 import NativeMosquitoTransport from "../../NativeMosquitoTransport.js";
+import { ensureNotDestroyed, pushDestroyableTask } from "../../helpers/destruction.js";
 
 export const listenToken = (callback, projectUrl) =>
     AuthTokenListener.listenToPersist(projectUrl, (t, n) => {
@@ -19,7 +20,6 @@ export const injectFreshToken = async (config, { token, refreshToken }) => {
     const { projectUrl } = config;
 
     CacheStore.AuthStore[projectUrl] = { token, refreshToken };
-    updateAuthData(projectUrl, token);
     const isEmulated = projectUrl in CacheStore.EmulatedAuth;
     if (isEmulated) delete CacheStore.EmulatedAuth[projectUrl];
     await updateTokenTimestamp(projectUrl, token);
@@ -33,19 +33,24 @@ export const injectFreshToken = async (config, { token, refreshToken }) => {
 export const injectEmulatedAuth = async (config, emulatedURL) => {
     if (!Scoped.IsStoreReady) await awaitStore();
     if (typeof emulatedURL !== 'string' || (!Validator.HTTPS(emulatedURL) && !Validator.HTTP(emulatedURL)))
-        throw `Expected "projectUrl" to be valid https or http link but got "${emulatedURL}"`;
+        throw new Error(`Expected "projectUrl" to be valid https or http link but got "${emulatedURL}"`);
 
     const { projectUrl } = config;
-    const { token } = CacheStore.AuthStore[emulatedURL] || {};
-    const depended = Object.entries(CacheStore.EmulatedAuth).find(([_, v]) => projectUrl === v);
+    const depended =
+        Object.entries(CacheStore.EmulatedAuth)
+            .find(([_, v]) => projectUrl === v);
 
-    if (emulatedURL === projectUrl) throw `auth instance for ${emulatedURL} cannot emulate itself`;
-    if (depended) throw `Chain Emulation Error: this auth instance (${projectUrl}) cannot be emulated as other auth instance (${depended[0]}) is already emulating it`;
+    ensureNotDestroyed(projectUrl);
+
+    if (emulatedURL === projectUrl)
+        throw new Error(`auth instance for ${emulatedURL} cannot emulate itself`);
+    if (depended)
+        throw new Error(`Chain Emulation Error: this auth instance (${projectUrl}) cannot be emulated as other auth instance (${depended[0]}) is already emulating it`);
+
     const thisAuthStore = basicClone(CacheStore.AuthStore[projectUrl]);
     revokeAuthIntance(config, thisAuthStore);
 
     CacheStore.AuthStore[projectUrl] = basicClone(CacheStore.AuthStore[emulatedURL]);
-    updateAuthData(projectUrl, token);
     CacheStore.EmulatedAuth[projectUrl] = emulatedURL;
 
     updateCacheStore(['AuthStore', 'EmulatedAuth']);
@@ -59,22 +64,37 @@ export const triggerAuthToken = async (projectUrl, isInit) => {
 };
 
 export const awaitRefreshToken = (projectUrl) =>
-    new Promise(async resolve => {
+    new Promise(async (resolve, reject) => {
         try {
             if (await initTokenRefresher({ justCheck: true, config: Scoped.InitializedProject[projectUrl] })) {
                 resolve();
             } else throw null;
         } catch (_) {
-            const l = TokenRefreshListener.listenToPersist(projectUrl, v => {
+            try {
+                ensureNotDestroyed(projectUrl);
+            } catch (error) {
+                reject(error);
+                return;
+            }
+            const listener = TokenRefreshListener.listenToPersist(projectUrl, v => {
                 if (v) {
-                    l();
+                    listener();
                     resolve();
+                    autoDestroy();
                 }
             });
+
+            const autoDestroy =
+                pushDestroyableTask(projectUrl, () => {
+                    reject('instance was unexpectedly destroyed');
+                    listener?.();
+                });
         }
     });
 
 export const ensureActiveToken = async (projectUrl) => {
+    ensureNotDestroyed(projectUrl);
+
     if (await getReachableServer(projectUrl)) {
         await awaitRefreshToken(projectUrl);
     } else {
@@ -93,7 +113,7 @@ export const listenTokenReady = (callback, projectUrl) => {
     let postCaller;
 
     const listener = TokenRefreshListener.listenToPersist(projectUrl, (...args) => {
-        const newTruthy = !!Scoped.AuthJWTToken[projectUrl];
+        const newTruthy = !!getJWTToken(projectUrl);
 
         if (resetDelayTimer !== undefined) {
             if (newTruthy) {
@@ -130,6 +150,8 @@ export const initTokenRefresher = async ({ config, forceRefresh, justCheck, upgr
     if (!Scoped.IsStoreReady) await awaitStore();
     const { token } = CacheStore.AuthStore[projectUrl] || {};
     const emulatedURL = CacheStore.EmulatedAuth[projectUrl];
+
+    ensureNotDestroyed(projectUrl);
 
     if (!justCheck) clearInterval(Scoped.TokenRefreshTimer[projectUrl]);
     if (emulatedURL) return;
@@ -219,8 +241,11 @@ export const getEmulatedLinks = (projectUrl) =>
 const refreshToken = (builder, remainRetries = 3, upgrade) =>
     new Promise(async (resolve, reject) => {
         const { projectUrl, serverE2E_PublicKey, uglify, extraHeaders } = builder;
+        let hasDone;
 
         try {
+            ensureNotDestroyed(projectUrl);
+
             const { token, refreshToken: r_token } = CacheStore.AuthStore[projectUrl];
 
             const [reqBuilder, [privateKey]] =
@@ -249,17 +274,17 @@ const refreshToken = (builder, remainRetries = 3, upgrade) =>
             if (upgrade && result.refreshToken)
                 CacheStore.AuthStore[projectUrl].refreshToken = result.refreshToken;
 
-            updateAuthData(projectUrl, result.token);
             const emulationList = getEmulatedLinks(projectUrl);
 
             emulationList.forEach(v => {
                 CacheStore.AuthStore[v] = basicClone(CacheStore.AuthStore[projectUrl]);
-                updateAuthData(v, result.token);
             });
 
             await updateTokenTimestamp(projectUrl, result.token);
 
             resolve(result.token);
+            hasDone = true;
+            
             const isInit = !Scoped.InitiatedForcedToken[projectUrl];
 
             triggerAuthToken(projectUrl, isInit);
@@ -272,6 +297,10 @@ const refreshToken = (builder, remainRetries = 3, upgrade) =>
             updateCacheStore(['AuthStore']);
             initTokenRefresher({ config: builder });
         } catch (e) {
+            if (hasDone) {
+                console.error('refreshToken done err:', e);
+                return;
+            }
             if (e.simpleError) {
                 console.error(`refreshToken error: ${e.simpleError?.message}`);
                 if (upgrade) {
@@ -288,9 +317,11 @@ const refreshToken = (builder, remainRetries = 3, upgrade) =>
                 );
                 console.error(`refreshToken retry limit exceeded err:`, e);
             } else {
-                awaitReachableServer(projectUrl, true).then(() => {
-                    refreshToken(builder, remainRetries - 1).then(resolve, reject);
-                });
+                awaitReachableServer(projectUrl, true)
+                    .then(() => {
+                        refreshToken(builder, remainRetries - 1).then(resolve, reject);
+                    })
+                    .catch(reject);
             }
         }
     });

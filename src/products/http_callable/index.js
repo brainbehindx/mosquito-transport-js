@@ -2,13 +2,14 @@ import { Buffer } from "buffer";
 import { deserializeE2E, niceHash, normalizeRoute, parseToken, serializeE2E } from "../../helpers/peripherals";
 import { awaitReachableServer, awaitStore } from "../../helpers/utils";
 import { RETRIEVAL } from "../../helpers/values";
-import { Scoped } from "../../helpers/variables";
+import { getJWTToken, Scoped } from "../../helpers/variables";
 import { ensureActiveToken } from "../auth/accessor";
 import { simplifyCaughtError } from "simplify-error";
 import { guardObject, Validator } from "guard-object";
 import { serialize } from "entity-serializer";
 import { getFetchResources, insertFetchResources } from "./accessor";
 import { basicClone } from "../../helpers/basic_clone";
+import { ensureNotDestroyed } from "../../helpers/destruction";
 
 class ZerobaseResponse extends Response {
     constructor(body, init) {
@@ -94,7 +95,7 @@ export const mfetch = async (input = '', init, config) => {
         ) throw `"body" must be any of string, buffer, object`;
     }
     await awaitStore();
-    const thisToken = disableAuth ? '' : (Scoped.AuthJWTToken[projectUrl] || '');
+    const thisToken = disableAuth ? '' : (getJWTToken(projectUrl) || '');
 
     const reqId = await niceHash(
         serialize([
@@ -106,6 +107,8 @@ export const mfetch = async (input = '', init, config) => {
         ]).toString('base64')
     );
     const processReqId = `${reqId}_${thisToken}_${disableCache}_${retrieval}`;
+
+    ensureNotDestroyed(projectUrl);
 
     let retries = 0, hasFinalize;
 
@@ -164,7 +167,7 @@ export const mfetch = async (input = '', init, config) => {
 
             if (!disableAuth) await ensureActiveToken(projectUrl);
 
-            const mtoken = disableAuth ? undefined : Scoped.AuthJWTToken[projectUrl];
+            const mtoken = disableAuth ? undefined : getJWTToken(projectUrl);
             const initType = rawHeader['content-type'];
             const encodeBody = initType === undefined && hasBody && !isBaseUrl;
 
@@ -248,11 +251,15 @@ export const mfetch = async (input = '', init, config) => {
             } else if (retries > maxRetries) {
                 finalize(undefined, simplifyCaughtError(e).simpleError);
             } else {
-                awaitReachableServer(projectUrl, true).then(() => {
-                    callFetch().then(
-                        e => finalize(...e)
-                    );
-                });
+                awaitReachableServer(projectUrl, true)
+                    .then(() => {
+                        callFetch().then(
+                            e => finalize(...e)
+                        );
+                    })
+                    .catch(e => {
+                        finalize(undefined, e);
+                    });
             }
         }
     });
