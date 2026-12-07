@@ -61,7 +61,11 @@ export class MTStorage {
                     .catch(e => {
                         onComplete(e);
                     });
-            if (!disableAuth) await awaitRefreshToken(projectUrl);
+            if (!disableAuth)
+                await awaitRefreshToken(projectUrl)
+                    .catch(e => {
+                        onComplete(e);
+                    });
 
             if (hasCancelled || hasFinished) return;
 
@@ -167,7 +171,11 @@ export class MTStorage {
                     .catch(e => {
                         thisComplete(e);
                     });
-            if (!disableAuth) await awaitRefreshToken(projectUrl);
+            if (!disableAuth)
+                await awaitRefreshToken(projectUrl)
+                    .catch(e => {
+                        thisComplete(e);
+                    });
 
             if (hasCancelled || hasFinished) return;
             const progressListener = emitter.addListener('mt-uploading-progress', ({ processID: ref, sentBytes, totalBytes }) => {
