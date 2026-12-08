@@ -197,7 +197,7 @@ export class MTStorage {
             const authToken = !disableAuth && getJWTToken(projectUrl);
 
             NativeMosquitoTransport.uploadFile({
-                url: EngineApi._uploadFile(thisProjectUrl, uglify),
+                url: EngineApi.upload_file(thisProjectUrl, uglify),
                 file: isAsset ? file : file.substring('file://'.length),
                 ...authToken ? { authToken } : {},
                 createHash: createHash ? 'yes' : 'no',
@@ -215,7 +215,7 @@ export class MTStorage {
     deleteFolder = (path, options) => deleteContent(this.builder, path, options, true);
 }
 
-const { _deleteFile, _deleteFolder } = EngineApi;
+const { delete_file, delete_folder } = EngineApi;
 
 const deleteContent = async (builder, path, options, isFolder) => {
     const { projectUrl, uglify, extraHeaders, serverE2E_PublicKey } = builder;
@@ -233,7 +233,7 @@ const deleteContent = async (builder, path, options, isFolder) => {
         });
         const thisProjectUrl = options?.projectUrl || projectUrl;
 
-        const res = await fetch((isFolder ? _deleteFolder : _deleteFile)(thisProjectUrl, uglify), reqBuilder);
+        const res = await fetch((isFolder ? delete_folder : delete_file)(thisProjectUrl, uglify), reqBuilder);
         const data = await buildFetchResult(res, uglify);
         const result = uglify ? await deserializeE2E(data, serverE2E_PublicKey, privateKey) : data;
 

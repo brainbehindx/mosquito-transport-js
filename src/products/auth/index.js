@@ -10,12 +10,12 @@ import { basicClone } from "../../helpers/basic_clone";
 import { ensureNotDestroyed, pushDestroyableTask } from "../../helpers/destruction";
 
 const {
-    _listenUserVerification,
-    _signOut,
-    _customSignin,
-    _customSignup,
-    _googleSignin,
-    _appleSignin
+    listen_user_verification,
+    sign_out,
+    email_signin,
+    email_signup,
+    google_signin,
+    apple_signin
 } = EngineApi;
 
 export default class MTAuth {
@@ -75,7 +75,7 @@ export default class MTAuth {
                 auth: {
                     ...uglify ? { e2e: reqBuilder.toString('base64') } : { mtoken },
                     _m_internal: true,
-                    _m_route: _listenUserVerification(uglify)
+                    _m_route: listen_user_verification(uglify)
                 }
             });
 
@@ -218,7 +218,7 @@ const doCustomSignin = (builder, email, password) => new Promise(async (resolve,
                 extraHeaders
             });
 
-        const data = await buildFetchResult(await fetch(_customSignin(projectUrl, uglify), reqBuilder), uglify);
+        const data = await buildFetchResult(await fetch(email_signin(projectUrl, uglify), reqBuilder), uglify);
 
         const r = uglify ? await deserializeE2E(data, serverE2E_PublicKey, privateKey) : data;
 
@@ -255,7 +255,7 @@ const doCustomSignup = (builder, email, password, name, metadata) => new Promise
             extraHeaders
         });
 
-        const data = await buildFetchResult(await fetch(_customSignup(projectUrl, uglify), reqBuilder), uglify);
+        const data = await buildFetchResult(await fetch(email_signup(projectUrl, uglify), reqBuilder), uglify);
 
         const r = uglify ? await deserializeE2E(data, serverE2E_PublicKey, privateKey) : data;
 
@@ -337,7 +337,7 @@ export const purgePendingToken = async (nodeId) => {
             extraHeaders
         });
 
-        await buildFetchResult(await fetch(_signOut(projectUrl, uglify), reqBuilder), uglify);
+        await buildFetchResult(await fetch(sign_out(projectUrl, uglify), reqBuilder), uglify);
     } catch (e) {
         throw simplifyCaughtError(e).simpleError;
     } finally {
@@ -346,8 +346,8 @@ export const purgePendingToken = async (nodeId) => {
     }
 };
 
-const doGoogleSignin = (builder, token, metadata) => doProviderSignin(builder, token, metadata, _googleSignin);
-const doAppleSignin = (builder, token, metadata) => doProviderSignin(builder, token, metadata, _appleSignin);
+const doGoogleSignin = (builder, token, metadata) => doProviderSignin(builder, token, metadata, google_signin);
+const doAppleSignin = (builder, token, metadata) => doProviderSignin(builder, token, metadata, apple_signin);
 
 const doProviderSignin = (builder, token, metadata, endpointer) => new Promise(async (resolve, reject) => {
     const { projectUrl, serverE2E_PublicKey, uglify, extraHeaders } = builder;

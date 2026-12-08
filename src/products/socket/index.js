@@ -9,11 +9,11 @@ import { AppState } from "react-native";
 import { ensureNotDestroyed, pushDestroyableTask } from "../../helpers/destruction.js";
 
 const {
-    _listenCollection,
-    _listenDocument,
-    _startDisconnectWriteTask,
-    _cancelDisconnectWriteTask,
-    _listenUserVerification
+    listen_collection,
+    listen_document,
+    start_disconnect_write_task,
+    cancel_disconnect_write_task,
+    listen_user_verification
 } = EngineApi;
 
 // https://socket.io/docs/v3/emit-cheatsheet/#reserved-events
@@ -33,11 +33,11 @@ export const getSocketCore = (configOpts, thatConfig) => {
     ensureNotDestroyed(projectUrl);
 
     const restrictedRoute = [
-        _listenCollection,
-        _listenDocument,
-        _startDisconnectWriteTask,
-        _cancelDisconnectWriteTask,
-        _listenUserVerification
+        listen_collection,
+        listen_document,
+        start_disconnect_write_task,
+        cancel_disconnect_write_task,
+        listen_user_verification
     ].map(v => [v(), v(true)]).flat();
 
     let socketReadyCallback,
