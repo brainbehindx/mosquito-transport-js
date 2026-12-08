@@ -4,32 +4,31 @@ const EngineApiBase = (baseApi, ugly, path) =>
     ugly ? `${baseApi}/e2e/${encodeBinary(path)}` : `${baseApi}/${path}`;
 
 const apis = {
-    _readDocument: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_readDocument'),
-    _queryCollection: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_queryCollection'),
-    _documentCount: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_documentCount'),
-    _writeDocument: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_writeDocument'),
-    _writeMapDocument: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_writeMapDocument'),
-    _customSignin: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_customSignin'),
-    _customSignup: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_customSignup'),
-    _googleSignin: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_googleSignin'),
-    _appleSignin: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_appleSignin'),
-    _facebookSignin: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_facebookSignin'),
-    _twitterSignin: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_twitterSignin'),
-    _githubSignin: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_githubSignin'),
-    _signOut: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_signOut'),
-    _refreshAuthToken: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_refreshAuthToken'),
-    _upgrade_auth_token: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_upgrade_auth_token'),
-    _uploadFile: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_uploadFile'),
-    _deleteFile: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_deleteFile'),
-    _deleteFolder: (baseApi, ugly) => EngineApiBase(baseApi, ugly, '_deleteFolder'),
-    staticStorage: (baseApi) => `${baseApi}/storage`,
     _areYouOk: (baseApi) => `${baseApi}/_areYouOk`,
-    // static path
-    _listenCollection: (ugly) => ugly ? encodeBinary(apis._listenCollection()) : '_listenCollection',
-    _listenDocument: (ugly) => ugly ? encodeBinary(apis._listenDocument()) : '_listenDocument',
-    _startDisconnectWriteTask: (ugly) => ugly ? encodeBinary(apis._startDisconnectWriteTask()) : '_startDisconnectWriteTask',
-    _cancelDisconnectWriteTask: (ugly) => ugly ? encodeBinary(apis._cancelDisconnectWriteTask()) : '_cancelDisconnectWriteTask',
-    _listenUserVerification: (ugly) => ugly ? encodeBinary(apis._listenUserVerification()) : '_listenUserVerification'
+    // auth
+    email_signin: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'email-signin'),
+    email_signup: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'email-signup'),
+    google_signin: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'google-signin'),
+    apple_signin: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'apple-signin'),
+    sign_out: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'sign-out'),
+    refresh_auth_token: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'refresh-token'),
+    upgrade_auth_token: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'upgrade-token'),
+    listen_user_verification: (ugly) => ugly ? encodeBinary(apis.listen_user_verification()) : 'listen-user-verification',
+    // storage
+    upload_file: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'upload-file'),
+    delete_file: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'delete-file'),
+    delete_folder: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'delete-folder'),
+    staticStorage: (baseApi) => `${baseApi}/storage`,
+    // document
+    read_document: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'read-document'),
+    query_collection: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'query-collection'),
+    document_count: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'document-count'),
+    write_document: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'write-document'),
+    write_map_document: (baseApi, ugly) => EngineApiBase(baseApi, ugly, 'write-map-document'),
+    listen_collection: (ugly) => ugly ? encodeBinary(apis.listen_collection()) : 'listen-collection',
+    listen_document: (ugly) => ugly ? encodeBinary(apis.listen_document()) : 'listen-document',
+    start_disconnect_write_task: (ugly) => ugly ? encodeBinary(apis.start_disconnect_write_task()) : 'start-disconnect-write-task',
+    cancel_disconnect_write_task: (ugly) => ugly ? encodeBinary(apis.cancel_disconnect_write_task()) : 'cancel-disconnect-write-task'
 };
 
 export default { ...apis };

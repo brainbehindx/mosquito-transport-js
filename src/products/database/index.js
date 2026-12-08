@@ -126,15 +126,15 @@ const initCollectionIO = (data) => ({
 export const batchWrite = (builder, map, config) => commitData({ ...builder }, map, 'batchWrite', config);
 
 const {
-    _listenCollection,
-    _listenDocument,
-    _startDisconnectWriteTask,
-    _cancelDisconnectWriteTask,
-    _documentCount,
-    _readDocument,
-    _queryCollection,
-    _writeDocument,
-    _writeMapDocument
+    listen_collection,
+    listen_document,
+    start_disconnect_write_task,
+    cancel_disconnect_write_task,
+    document_count,
+    read_document,
+    query_collection,
+    write_document,
+    write_map_document
 } = EngineApi;
 
 const listenDocument = (callback, onError, builder, config) => {
@@ -238,7 +238,7 @@ const listenDocument = (callback, onError, builder, config) => {
                     ...mtoken ? { mtoken } : {}
                 },
                 _m_internal: true,
-                _m_route: (findOne ? _listenDocument : _listenCollection)(uglify)
+                _m_route: (findOne ? listen_document : listen_collection)(uglify)
             },
             reconnection: false
         });
@@ -415,7 +415,7 @@ const initOnDisconnectionTask = ({ builder, connectData, disconnectData }) => {
                     _body: authObj
                 },
                 _m_internal: true,
-                _m_route: _startDisconnectWriteTask(uglify)
+                _m_route: start_disconnect_write_task(uglify)
             },
             reconnection: false
         });
@@ -493,7 +493,7 @@ const initOnDisconnectionTask = ({ builder, connectData, disconnectData }) => {
         if (socket) {
             const thisSocket = socket;
             try {
-                thisSocket.timeout(5000).emitWithAck(_cancelDisconnectWriteTask(uglify)).finally(() => {
+                thisSocket.timeout(5000).emitWithAck(cancel_disconnect_write_task(uglify)).finally(() => {
                     thisSocket.close();
                 });
             } catch (error) {
@@ -553,7 +553,7 @@ const countCollection = async (builder, config) => {
                 extraHeaders
             });
 
-            const data = await buildFetchResult(await fetch(_documentCount(projectUrl, uglify), reqBuilder), uglify);
+            const data = await buildFetchResult(await fetch(document_count(projectUrl, uglify), reqBuilder), uglify);
 
             const f = uglify ? await deserializeE2E(data, serverE2E_PublicKey, privateKey) : data;
 
@@ -717,7 +717,7 @@ const findObject = async (builder, initConfig) => {
                 extraHeaders
             });
 
-            const data = await buildFetchResult(await fetch((findOne ? _readDocument : _queryCollection)(projectUrl, uglify), reqBuilder), uglify);
+            const data = await buildFetchResult(await fetch((findOne ? read_document : query_collection)(projectUrl, uglify), reqBuilder), uglify);
 
             const result =
                 hydrateForeignDoc(
@@ -896,7 +896,7 @@ const commitData = async (builder, value, type, config) => {
                 extraHeaders
             });
 
-            const data = await buildFetchResult(await fetch((isBatchWrite ? _writeMapDocument : _writeDocument)(projectUrl, uglify), reqBuilder), uglify);
+            const data = await buildFetchResult(await fetch((isBatchWrite ? write_map_document : write_document)(projectUrl, uglify), reqBuilder), uglify);
 
             const f = uglify ? await deserializeE2E(data, serverE2E_PublicKey, privateKey) : data;
 

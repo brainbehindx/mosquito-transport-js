@@ -264,7 +264,7 @@ const refreshToken = (builder, remainRetries = 3, upgrade) =>
                 });
 
             const endpoint_url =
-                (upgrade ? EngineApi._upgrade_auth_token : EngineApi._refreshAuthToken)(projectUrl, uglify);
+                (upgrade ? EngineApi.upgrade_auth_token : EngineApi.refresh_auth_token)(projectUrl, uglify);
 
             const request = await fetch(endpoint_url, reqBuilder);
 
