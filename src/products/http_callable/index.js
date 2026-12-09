@@ -66,10 +66,10 @@ export const mfetch = async (input = '', init, config) => {
             rawApproach: t => t === undefined || Validator.BOOLEAN(t),
             disableAuth: t => t === undefined || Validator.BOOLEAN(t),
             retrieval: t => t === undefined || Object.values(RETRIEVAL).includes(t),
-            enforce200: t => t === undefined || Validator.BOOLEAN(t)
+            enforce2xx: t => t === undefined || Validator.BOOLEAN(t)
         }).validate(method);
 
-    const { retrieval = RETRIEVAL.DEFAULT, enableMinimizer, rawApproach, enforce200 } = method || {};
+    const { retrieval = RETRIEVAL.DEFAULT, enableMinimizer, rawApproach, enforce2xx } = method || {};
     const isLink = Validator.LINK(input);
     const isBaseUrl = isLink || rawApproach;
     const disableAuth = method?.disableAuth === undefined ? isBaseUrl : method?.disableAuth;
@@ -198,8 +198,7 @@ export const mfetch = async (input = '', init, config) => {
             const { ok, type, status, statusText, redirected, url, headers, size } = f;
             const simple = headers.get('simple_error');
 
-            if (enforce200 && status !== 200)
-                throw `expected response status to be 200 but got ${status}`;
+            if (enforce2xx && !ok) throw `expected response status to be 2xx but got ${status}`;
             if (!isLink && simple) throw { simpleError: JSON.parse(simple) };
 
             const buffer =
@@ -222,7 +221,7 @@ export const mfetch = async (input = '', init, config) => {
             };
 
             if (shouldCache) {
-                if (status === 200) insertFetchResources(projectUrl, reqId, resObj);
+                if (ok) insertFetchResources(projectUrl, reqId, resObj);
             }
 
             finalize(resObj);
