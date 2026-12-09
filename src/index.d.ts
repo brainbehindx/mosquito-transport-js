@@ -298,13 +298,13 @@ export interface FetchHttpConfig {
     enableMinimizer?: boolean;
     rawApproach?: boolean;
     /**
-     * Wait for the server to come online if the response does not include a header with status 200.
+     * Wait for the server to come online if the response does not include a header with status 2xx.
      * 
-     * This ensures that the fetchHttp method only resolves when a response with status 200 is received; otherwise, it rejects if the server is online but continues returning a non-200 status
+     * This ensures that the fetchHttp method only resolves when a response with status 2xx is received; otherwise, it rejects if the server is online but continues returning a non-2xx status
      * 
      * @default false
      */
-    enforce200?: boolean;
+    enforce2xx?: boolean;
 }
 
 type Delievery = 'default' | 'cache-no-await' | 'no-cache-no-await' | 'no-cache-await';
